@@ -913,30 +913,35 @@ function onlOpen(){audioInit();sfx('ui');
  if(!window.FB||!FB.rt){popOpen('온라인 대전','<div class="ds">서버에 연결할 수 없어요. 인터넷을 확인해주세요.</div>');return}
  if(!FB.user){popOpen('온라인 대전','<div class="ds">온라인 대전은 로그인이 필요해요.</div><div class="dbt"><button onclick="openAcc()">🏆 로그인하러 가기</button></div>');return}
  popOpen('온라인 대전','<div class="orm">내 덱으로 1:1 대결해요. 방장은 파랑, 손님은 빨강이에요.</div><div class="dbt"><button onclick="onlQuick()">⚡ 빠른 매칭</button><button onclick="onlCreate()">🏠 방 만들기</button></div><div class="acx" style="margin-top:10px"><input id="ocode" maxlength="4" inputmode="numeric" placeholder="방 코드 4자리"><div class="arw"><button onclick="onlJoinCode()">코드로 입장</button></div><div id="oerr" style="color:#ff6b6b;font-size:12px;min-height:16px;margin-top:4px"></div></div>')}
-function onlMsg(t){const e=document.getElementById('oerr');if(e)e.textContent=t}
-function onlWait(code){popOpen('온라인 대전','<div class="orm">상대를 기다리는 중이에요…<br>방 코드 <b>'+code+'</b></div><div class="dbt"><button onclick="onlCancel()">취소</button></div>')}
+function onlMsg(t){const e=document.getElementById('oerr');if(e){e.textContent=t;e.style.fontSize='13px';e.style.lineHeight='1.4';e.style.whiteSpace='pre-line'}}
+function onlErr(e){const c=String((e&&(e.code||e.message))||e);let h='';if(/permission/i.test(c))h='\nFirebase 규칙에 rooms / lobby 항목이 없거나 게시되지 않았어요';else if(/timeout|network|offline|unavailable/i.test(c))h='\n서버 응답이 없어요. 인터넷을 확인해주세요';return '실패: '+c+h}
+async function onlTx(path,fn){const R=onlR(),r=onlRef(path);let un=null;await new Promise(res=>{let d=0;const f=()=>{if(!d){d=1;res()}};un=R.onValue(r,f,f);setTimeout(f,6000)});try{return await R.runTransaction(r,fn)}finally{try{un&&un()}catch(e){}}}
+const onlTO=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms||12000))]);
+function onlWait(code,quick){popOpen('온라인 대전',(quick?'<div class="orm">🔍 사람을 찾고 있어요…<br>다른 사람이 ⚡ 빠른 매칭을 누르면 바로 시작돼요</div>':'<div class="orm">상대를 기다리는 중이에요…<br>방 코드 <b>'+code+'</b></div>')+'<div class="dbt"><button onclick="onlCancel()">취소</button></div>')}
 function onlMe(){return{uid:FB.user.uid,nick:FB.user.nick,deck:deck.slice()}}
 async function onlMake(){const R=onlR();let code;for(let k=0;k<8;k++){code=String(1000+Math.floor(Math.random()*9000));const s=await R.get(onlRef('rooms/'+code));if(!s.exists())break}
  ONL.host=1;ONL.code=code;ONL.started=0;await R.set(onlRef('rooms/'+code),{host:onlMe(),state:'wait',t:Date.now(),map:selMap()});R.onDisconnect(onlRef('rooms/'+code)).remove();
  ONL.unsub.push(R.onValue(onlRef('rooms/'+code+'/guest'),s=>{const g=s.val();if(g&&!ONL.started){ONL.started=1;onlHostStart(g)}}));return code}
-async function onlCreate(){if(!FB.user)return;try{const code=await onlMake();onlWait(code)}catch(e){onlMsg('방을 만들지 못했어요')}}
-async function onlQuick(){if(!FB.user)return;const R=onlR();try{
-  let got=null;await R.runTransaction(onlRef('lobby/open'),c=>{got=c;return c?null:undefined});
-  if(got&&await onlJoin(got))return;
-  const code=await onlMake();let g2=null;await R.runTransaction(onlRef('lobby/open'),c=>{g2=c;return c?undefined:code});
-  if(g2){await onlCancel(1);if(await onlJoin(g2))return;return onlCreate()}
-  onlWait(code)}catch(e){onlMsg('매칭에 실패했어요')}}
-async function onlJoinCode(){const c=(document.getElementById('ocode').value||'').trim();if(c.length!=4)return onlMsg('4자리 코드를 입력해주세요');if(!(await onlJoin(c)))onlMsg('입장할 수 없는 방이에요')}
+async function onlCreate(){if(!FB.user)return;onlMsg('방 만드는 중…');try{const code=await onlTO(onlMake());onlWait(code)}catch(e){ONL.code=null;ONL.host=0;ONL.unsub.forEach(f=>{try{f()}catch(x){}});ONL.unsub=[];onlMsg(onlErr(e))}}
+async function onlQuick(){if(!FB.user)return;onlMsg('매칭 중…');
+ try{
+  for(let k=0;k<3;k++){let got=null;await onlTx('lobby/open',c=>{got=c;return c?null:undefined});
+   if(!got)break;if(await onlJoin(got))return}
+  const code=await onlTO(onlMake());let g2=null;await onlTx('lobby/open',c=>{g2=c;return c?undefined:code});
+  if(g2){await onlCancel(1);if(await onlJoin(g2))return;ONL.code=null;return onlMsg('매칭 상대를 놓쳤어요. 다시 눌러주세요')}
+  onlWait(code,1)}
+ catch(e){ONL.code=null;ONL.host=0;ONL.unsub.forEach(f=>{try{f()}catch(x){}});ONL.unsub=[];onlMsg(onlErr(e))}}
+async function onlJoinCode(){const c=(document.getElementById('ocode').value||'').trim();if(c.length!=4)return onlMsg('4자리 코드를 입력해주세요');onlMsg('입장 중…');ONL.lastErr=null;if(!(await onlJoin(c)))onlMsg(ONL.lastErr?onlErr(ONL.lastErr):'입장할 수 없는 방이에요 (코드가 틀렸거나 이미 시작했어요)')}
 async function onlJoin(code){if(!FB.user)return false;const R=onlR();let ok=false;
- try{await R.runTransaction(onlRef('rooms/'+code),c=>{if(!c||c.guest||c.state!='wait')return;c.guest=onlMe();ok=true;return c})}catch(e){return false}
+ try{await onlTx('rooms/'+code,c=>{if(!c||c.guest||c.state!='wait')return;c.guest=onlMe();ok=true;return c})}catch(e){ONL.lastErr=e;return false}
  if(!ok)return false;ONL.host=0;ONL.code=code;ONL.started=0;popOpen('온라인 대전','<div class="orm">입장했어요. 곧 시작해요…</div>');
  ONL.unsub.push(R.onValue(onlRef('rooms/'+code+'/state'),s=>{const v=s.val();if(v=='play'&&!ONL.started){ONL.started=1;R.get(onlRef('rooms/'+code)).then(r=>{const c=r.val();onlBoot({seed:c.seed,map:c.map,hd:c.host.deck,gd:c.guest.deck})})}else if(v==null&&ONL.on&&!done)onlLost('방장이 나갔어요')}));
  return true}
 async function onlCancel(keepLobby){const R=onlR();const code=ONL.code;ONL.unsub.forEach(f=>{try{f()}catch(e){}});ONL.unsub=[];ONL.started=0;
- if(code){try{await R.remove(onlRef('rooms/'+code))}catch(e){}if(!keepLobby){try{await R.runTransaction(onlRef('lobby/open'),c=>c==code?null:undefined)}catch(e){}}}
+ if(code){try{await R.remove(onlRef('rooms/'+code))}catch(e){}if(!keepLobby){try{await onlTx('lobby/open',c=>c==code?null:undefined)}catch(e){}}}
  ONL.code=null;ONL.host=0;if(!keepLobby)popClose()}
 async function onlHostStart(g){const R=onlR(),seed=1+Math.floor(Math.random()*1e9),me=onlMe(),map=selMap();
- try{await R.runTransaction(onlRef('lobby/open'),c=>c==ONL.code?null:undefined)}catch(e){}
+ try{await onlTx('lobby/open',c=>c==ONL.code?null:undefined)}catch(e){}
  await R.update(onlRef('rooms/'+ONL.code),{seed,map,state:'play',host:me});onlBoot({seed,map,hd:me.deck,gd:g.deck})}
 function onlBoot(c){const R=onlR();ONL.on=1;ONL.tick=0;ONL.q=[];ONL.snaps=[];ONL.acc=0;ONL.hw=0;ONL.n=0;ONL.map=c.map;ONL.rng=mkRng(c.seed+7);ONL.flip=ONL.host?0:1;ONL.lastHw=Date.now();ONL.lastGp=Date.now();ONL.ending=0;ONL.endSent=0;
  document.body.classList.toggle('flip',!!ONL.flip);drD=[c.hd,c.gd];const rr=Math.random;Math.random=mkRng(c.seed);try{go(1,1)}finally{Math.random=rr}
@@ -968,7 +973,7 @@ function onlLost(m){if(ONL.ending||done)return;ONL.ending=1;document.getElementB
 function onlHideRetry(){setTimeout(()=>{const b=document.querySelector('#ov button');if(b)b.style.display='none'},0)}
 function onlEndMsg(m){const w=m.startsWith('🎉'),l=m.startsWith('💥');ONL.ending=1;onlHideRetry();if(ONL.host&&!ONL.endSent&&(w||l)){ONL.endSent=1;onlR().set(onlRef('rooms/'+ONL.code+'/end'),{w:w?1:0}).catch(()=>{})}if(!w&&!l)return m;return(ONL.host?w:l)?'🎉 승리!':'💥 패배…'}
 function onlLeave(){if(!ONL.on&&!ONL.code)return;const R=FB.rt,code=ONL.code,host=ONL.host;ONL.on=0;ONL.ending=0;ONL.unsub.forEach(f=>{try{f()}catch(e){}});ONL.unsub=[];clearInterval(ONL.gpIv);document.body.classList.remove('flip');ONL.flip=0;
- if(code&&R){try{if(host)R.remove(onlRef('rooms/'+code));R.runTransaction(onlRef('lobby/open'),c=>c==code?null:undefined)}catch(e){}}
+ if(code&&R){try{if(host)R.remove(onlRef('rooms/'+code));onlTx('lobby/open',c=>c==code?null:undefined).catch(()=>{})}catch(e){}}
  ONL.code=null;ONL.host=0;ONL.started=0;const b=document.querySelector('#ov button');if(b)b.style.display=''}
 function mailRead(){const d=ld('trMail');return(d&&d.r)||{}}
 function mailDot(){const r=mailRead(),n=MAIL.some(m=>!r[m.id]),e=document.getElementById('mdot');if(e)e.style.display=n?'block':'none'}
